@@ -162,6 +162,7 @@
               <select id="idType" aria-label="סוג מזהה"><option value="ח.פ.">ח.פ.</option><option value="ע.מ.">ע.מ.</option><option value="ת.ז.">ת.ז.</option></select>
               <input id="idNumber" inputmode="numeric" maxlength="9" dir="ltr" required>
             </div><div class="err" aria-live="polite"></div></div>
+          <div class="f wide" data-k="businessStatus" hidden><label for="businessStatus">סוג העוסק</label><select id="businessStatus"><option value="">בחרו...</option><option>עוסק פטור</option><option>עוסק מורשה</option><option>חברה</option><option>עומד לפתוח עסק</option></select><div class="err" aria-live="polite"></div></div>
           <div class="f" data-k="phone"><label for="phone">טלפון</label><input id="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" dir="ltr" required><div class="err" aria-live="polite"></div></div>
           <div class="f wide" data-k="address"><label for="address">כתובת</label><input id="address" autocomplete="street-address" maxlength="200" required><div class="err" aria-live="polite"></div></div>
           <div class="f" data-k="contactName"><label for="contactName">שם איש הקשר</label><input id="contactName" autocomplete="name" maxlength="80" required><div class="err" aria-live="polite"></div></div>
@@ -228,7 +229,7 @@
   var FIELD_ERRORS = {
     businessName: 'נא להזין את שם העסק', address: 'נא להזין כתובת', contactName: 'נא להזין שם איש קשר',
     signerName: 'נא להזין את שם מורשה החתימה', idNumber: 'מספר מזהה לא תקין', idType: 'מספר מזהה לא תקין',
-    phone: 'מספר טלפון לא תקין', email: 'כתובת דוא"ל לא תקינה'
+    phone: 'מספר טלפון לא תקין', email: 'כתובת דוא"ל לא תקינה', businessStatus: 'נא לבחור סוג עוסק'
   };
   var EMAIL_RE = /^[^\s@<>"'(),;:\\]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,}$/;
 
@@ -262,6 +263,10 @@
     $('doc').innerHTML = data.html; // HTML נבנה בשרת מנוסח קבוע + escape
     $('ver').textContent = data.version;
     $('hash').textContent = data.hash;
+    // מציגים רק את פרטי הלקוח שקיימים בנוסח של החוזה הזה
+    var want = (data.clientFields || []).map(function (f) { return f.key; });
+    if (want.length) CLIENT_KEYS = CLIENT_KEYS.filter(function (k) { return want.indexOf(k) >= 0; });
+    document.querySelectorAll('#clientCard [data-k]').forEach(function (el) { el.hidden = CLIENT_KEYS.indexOf(el.getAttribute('data-k')) < 0; });
     renderTerms();
     bindFields();
     refreshDoc();
@@ -274,9 +279,9 @@
   function fmtTerm(k, v) {
     if (!v) return '';
     if (v === NA) return NA;
-    if (k === 'startDate') { var p = v.split('-'); return p[2] + '/' + p[1] + '/' + p[0]; }
-    if (k === 'debitDay') return v + ' בכל חודש';
     var t = termByKey(k);
+    if (t && t.type === 'date') { var p = v.split('-'); return p[2] + '/' + p[1] + '/' + p[0]; }
+    if (k === 'debitDay') return v + ' בכל חודש';
     if (t && t.type === 'money') return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     return v;
   }
@@ -286,7 +291,7 @@
   function applies(t) { var pm = currentPay(); return !t.cond || !pm || pm === t.cond; }
   function termValue(t) {
     if (t.cond && currentPay() && currentPay() !== t.cond) return NA;
-    return t.locked ? (t.value || NA) : (choice[t.key] || '');
+    return t.locked ? (t.value || (t.optional ? '' : NA)) : (choice[t.key] || '');
   }
   function isoDate(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
 
@@ -336,9 +341,10 @@
   }
 
   // ===== שדות לקוח =====
-  var CLIENT_KEYS = ['businessName', 'idNumber', 'address', 'contactName', 'phone', 'email', 'signerName'];
+  var CLIENT_KEYS = ['businessName', 'idNumber', 'businessStatus', 'address', 'contactName', 'phone', 'email', 'signerName'];
   function bindFields() {
     CLIENT_KEYS.concat(['idType']).forEach(function (k) {
+      $(k).addEventListener('change', function () { refreshDoc(); });
       $(k).addEventListener('input', function () { refreshDoc(); var f = $(k).closest('.f'); if (f.classList.contains('bad')) validateField(k === 'idType' ? 'idNumber' : k); });
       $(k).addEventListener('blur', function () { if ($(k).value) validateField(k === 'idType' ? 'idNumber' : k); });
     });
@@ -349,7 +355,7 @@
     for (var i = 0; i < els.length; i++) { els[i].textContent = text || '—'; els[i].classList.toggle('done', !!text); }
   }
   function refreshDoc() {
-    ['businessName', 'address', 'contactName', 'email', 'signerName'].forEach(function (k) { setFill(k, val(k)); });
+    ['businessName', 'address', 'contactName', 'email', 'signerName', 'businessStatus'].forEach(function (k) { setFill(k, val(k)); });
     setFill('phone', val('phone'));
     setFill('idNumber', val('idNumber') ? $('idType').value + ' ' + val('idNumber') : '');
     data.terms.forEach(function (t) { setFill(t.key, fmtTerm(t.key, termValue(t))); });
@@ -372,6 +378,7 @@
       ok = /^\d{5,9}$/.test(id) && (t === 'ח.פ.' ? id.length === 9 : israeliIdValid(('000000000' + id).slice(-9)));
     } else if (k === 'phone') ok = /^0\d{8,9}$/.test(normPhone(v));
     else if (k === 'email') ok = v.length <= 120 && EMAIL_RE.test(v.toLowerCase());
+    else if (k === 'businessStatus') ok = !!v;
     else ok = v.length >= 2;
     setErr($(k).closest('.f'), ok ? '' : FIELD_ERRORS[k]);
     return ok;
@@ -477,7 +484,8 @@
       website: $('website').value,
       client: {
         businessName: val('businessName'), idType: $('idType').value, idNumber: val('idNumber').replace(/[\s-]/g, ''),
-        address: val('address'), contactName: val('contactName'), phone: val('phone'), email: val('email').toLowerCase(), signerName: val('signerName')
+        address: val('address'), contactName: val('contactName'), phone: val('phone'), email: val('email').toLowerCase(), signerName: val('signerName'),
+        businessStatus: val('businessStatus')
       },
       terms: terms, signature: exportSig(), ua: navigator.userAgent.slice(0, 300)
     };
